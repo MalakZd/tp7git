@@ -9,41 +9,95 @@
 
 ## 1. Mise en place (dans `TP/TP7`)
 
-Où se trouve votre fichier `ci.yml` dans le dépôt (chemin complet depuis la racine) ?
+Le workflow se trouve à la racine du dépôt dans `.github/workflows/ci.yml`. Le code du projet est dans `TP/TP7`.
 
-…
-
-Dernière ligne de `python -m pytest` après la mise en place :
-
-```
-(collez ici)
-```
+Résultat initial attendu selon le polycopié, avant le sprint 1 : **8 échecs et 42 tests réussis**. La sortie de ce lancement initial reste à retrouver. Le premier résultat relevé sur GitHub correspond au sprint 1 et sera consigné dans la section 2.
 
 ## 2. Sprint 1 : le fichier ci.yml
 
 Votre fichier `ci.yml` (les deux jobs) :
 
 ```yaml
-(collez ici)
+# Intégration continue de MaintAI (TP7).
+# GitHub ne lit ce fichier qu'à la racine du dépôt : .github/workflows/ci.yml
+# À chaque push sur main et à chaque pull request : lint, entraînement, tests, image Docker.
+# À chaque tag v* (v0.5.0, v0.5.1...) : l'image est en plus publiée sur ghcr.io.
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+defaults:
+  run:
+    working-directory: TP/TP7          # le projet est dans ce dossier du dépôt
+
+jobs:
+  test:
+    runs-on: ubuntu-latest             # une machine Linux neuve, prêtée par GitHub
+    steps:
+      - uses: actions/checkout@v5      # 1. récupérer le code du commit
+      - uses: actions/setup-python@v6  # 2. installer Python, comme sur nos PC
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: TP/TP7/requirements.txt
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pip install -e .
+      - run: ruff check maintai tests ui
+      - run: python -m maintai.dataset
+      - run: python -m maintai.train
+      - run: python -m pytest
+      - uses: actions/upload-artifact@v6       # 7. le modèle produit, téléchargeable depuis la page du run
+        with:
+          name: maintai-modele
+          path: |
+            TP/TP7/models/
+            TP/TP7/data/sensors.csv
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build -t maintai:ci .
+      - name: Publier l'image (tags v* seulement)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/maintai:${GITHUB_REF_NAME}
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker tag maintai:ci "$IMAGE"
+          docker push "$IMAGE"
+          echo "Image publiée : $IMAGE"
 ```
 
 Le premier run de la pull request :
 
 | Question | Réponse |
 |---|---|
-| lien du run (onglet Actions) | |
-| durée | |
-| étape en échec | |
-| étapes et job « skipped » | |
-| tests en échec (journal de l'étape rouge) | |
+| lien du run (onglet Actions) | [Run CI de la pull request #1](https://github.com/MalakZd/tp7git/actions/runs/46695260588) |
+| durée | 1 min 44 s |
+| étape en échec | `Run python -m pytest` dans le job `test` : 5 échecs et 45 tests réussis |
+| étapes et job « skipped » | `Run actions/upload-artifact@v6`, `Post Run actions/setup-python@v6` et le job `image` |
+| tests en échec (journal de l'étape rouge) | Les cinq tests de `tests/test_monitoring.py` listés ci-dessous |
 
-**Piège.** Avec `ci.yml` resté dans `TP/TP7/.github/workflows/`, que montre l'onglet Actions ? Pourquoi ?
+```text
+FAILED tests/test_monitoring.py::test_each_request_is_logged_with_its_status_and_duration
+FAILED tests/test_monitoring.py::test_stats_count_requests_and_server_errors
+FAILED tests/test_monitoring.py::test_each_prediction_is_written_to_the_log
+FAILED tests/test_monitoring.py::test_hotter_machines_drift_on_temperature_only
+FAILED tests/test_monitoring.py::test_drift_command_exit_code
+```
 
-…
+**Piège.** Avec `ci.yml` resté dans `TP/TP7/.github/workflows/`, aucun run de ce workflow n'apparaît dans Actions. GitHub cherche les workflows dans `.github/workflows/` à la racine du dépôt.
 
-Pourquoi ne faut-il pas fusionner une pull request rouge ?
-
-…
+**Pourquoi attendre avant de fusionner ?** Le run rouge montre que les vérifications automatiques ont détecté des problèmes. Dans ce run, les tests de surveillance échouent et la construction de l'image Docker est ignorée. Une fusion ferait entrer ces problèmes dans `main`.
 
 ## 3. Sprint 2 : surveiller
 
